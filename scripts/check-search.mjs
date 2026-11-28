@@ -77,6 +77,47 @@ console.log('\n--- signals still match verbatim, paths included ---')
   expect('a signal hit still counts', value >= 5, `score ${value}`)
 }
 
+console.log('\n--- urls are not mistaken for drive letters ---')
+{
+  const tokens = tokenize('fetch failed for https://api.example.com/v1/users')
+  expect('the scheme survives intact', tokens.has('https'), `tokens ${[...tokens].join('|')}`)
+  expect('the scheme is not truncated to http', !tokens.has('http'), `tokens ${[...tokens].join('|')}`)
+  expect(
+    'the host still contributes',
+    [...tokens].some((token) => token.startsWith('api.example.com')),
+    `tokens ${[...tokens].join('|')}`,
+  )
+}
+
+console.log('\n--- every path style collapses to its basename ---')
+{
+  const win = tokenize("ENOENT: open 'D:\\文档\\1工作站\\lib\\client.js'")
+  expect('windows path keeps its file name', win.has('client.js'), `tokens ${[...win].join('|')}`)
+  expect('windows path drops its folders', !win.has('文档'), `tokens ${[...win].join('|')}`)
+
+  const posix = tokenize('ENOENT: open /home/qiyao/文档/project/app.js')
+  expect('posix path keeps its file name', posix.has('app.js'), `tokens ${[...posix].join('|')}`)
+  expect('posix path drops its folders', !posix.has('文档'), `tokens ${[...posix].join('|')}`)
+
+  const unc = tokenize('copy \\\\server\\share\\文档\\file.txt')
+  expect('unc path keeps its file name', unc.has('file.txt'), `tokens ${[...unc].join('|')}`)
+  expect('unc path drops its folders', !unc.has('文档'), `tokens ${[...unc].join('|')}`)
+}
+
+console.log('\n--- a slash between words is not a path ---')
+{
+  const slash = tokenize('A/B 测试 and/or 读写')
+  expect('a word-adjacent slash is kept', slash.has('a/b'), `tokens ${[...slash].join('|')}`)
+  expect('the chinese beside it survives', slash.has('测试'), `tokens ${[...slash].join('|')}`)
+}
+
+console.log('\n--- a chinese predicate glued to a path survives ---')
+{
+  const glued = tokenize('错误：D:\\文档\\我的项目不存在')
+  expect('the directory is gone', !glued.has('文档'), `tokens ${[...glued].join('|')}`)
+  expect('the predicate is kept', glued.has('存在'), `tokens ${[...glued].join('|')}`)
+}
+
 console.log('\n--- chinese text keeps working without paths ---')
 {
   const entry = { ...aclEntry, title: '工作区写入被拒', problem: '工作区写入被拒，子目录缺标签' }
