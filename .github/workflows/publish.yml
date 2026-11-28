@@ -1,0 +1,85 @@
+name: publish
+
+# Publishes this package with npm trusted publishing (OIDC), so the repository
+# holds no long-lived publish token.
+#
+# Why CI rather than a local `npm publish`: granular access tokens configured to
+# bypass 2FA lose the ability to publish directly around January 2027, leaving
+# only OIDC or a human-approved staged publish.
+# https://github.blog/changelog/2026-07-08-npm-install-time-security-and-gat-bypass2fa-deprecation/
+#
+# npm matches the publish job against the package's Trusted Publisher entry, so the
+# repository, the workflow filename (publish.yml) and the environment must agree
+# with what is configured at:
+# https://www.npmjs.com/package/dsh-solution-ledger/access
+# The workflow must also run from the repository's default branch.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+# Least privilege by default: only the publish job asks for an OIDC token.
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    name: checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      # A release publishes exactly the version the manifest declares. Dispatching
+      # by hand skips this, because there is no tag to compare against.
+      - name: Release tag must match package.json
+        if: github.event_name == 'release'
+        run: |
+          tag="${GITHUB_REF_NAME#v}"
+          version="$(node -p "require('./package.json').version")"
+          echo "tag=${tag} package.json=${version}"
+          test "${tag}" = "${version}"
+
+      # Only checks that run offline. check-backup.mjs and check-update.mjs probe
+      # the live registry, which measures network luck rather than this code.
+      - name: Run the offline checks
+        run: |
+          node test.mjs
+          node scripts/check-schema.mjs lib/index.js
+          node scripts/check-locale.mjs
+          node scripts/check-guard.mjs
+          node scripts/check-search.mjs
+
+  publish:
+    name: publish
+    # Nothing is published unless every check passed.
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      # Required here only: npm exchanges this OIDC token for a short-lived
+      # publish credential.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          registry-url: 'https://registry.npmjs.org'
+
+      # Trusted publishing needs a current npm CLI; do not rely on whatever the
+      # runner image happens to ship.
+      - name: Use the latest npm
+        run: |
+          npm install -g npm@latest
+          npm --version
+
+      # No NODE_AUTH_TOKEN: with id-token: write and a configured Trusted
+      # Publisher, npm obtains its own short-lived credential.
+      - name: Publish
+        run: npm publish --provenance --access public
