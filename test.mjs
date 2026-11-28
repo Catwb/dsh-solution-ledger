@@ -203,11 +203,26 @@ const z = await run(log, {
   resolution: 'n/a',
 })
 
+/** Failed route assertions. The CI gate reads the exit code, not the output. */
+let failures = 0
+
+/**
+ * Report one route assertion and remember a failure.
+ * @param label - what was asserted.
+ * @param ok - the outcome.
+ * @param detail - extra context printed on failure.
+ */
+const expect = (label, ok, detail) => {
+  if (!ok) failures += 1
+  console.log(`${label} ->`, ok ? 'ok' : `FAIL${detail === undefined ? '' : ` ${detail}`}`)
+}
+
 /** Apply one patch, read the row back, and report whether it landed. */
 const step = async (label, patch, check) => {
   const answer = await callRoute('/solution-ledger/update', 'POST', { id: z.id, patch })
   const row = await readBack(z.id)
-  console.log(`${label} ->`, check(row, answer) ? 'ok' : `FAIL ${JSON.stringify(row)}`)
+  const ok = check(row, answer)
+  expect(label, ok, ok ? undefined : JSON.stringify(row))
 }
 
 await step('[R1] archive a draft', { archived: true }, (row) => row.archived === true)
@@ -232,19 +247,23 @@ const newOne = await run(log, {
   resolution: 'new fix',
   supersedes: oldOne.id,
 })
-console.log('[R6] supersede deprecates the old entry ->', (await readBack(oldOne.id)).status === 'deprecated' ? 'ok' : 'FAIL')
+const afterSupersede = await readBack(oldOne.id)
+expect('[R6] supersede deprecates the old entry', afterSupersede.status === 'deprecated', afterSupersede.status)
 
 const revive = await callRoute('/solution-ledger/update', 'POST', { id: oldOne.id, patch: { status: 'confirmed' } })
 const revived = await readBack(oldOne.id)
 const superseder = await readBack(newOne.id)
-console.log('[R7] confirm revives the old entry ->', revived.status === 'confirmed' ? 'ok' : 'FAIL')
-console.log(
-  '[R8] supersede link cleared ->',
-  superseder.supersedes === null && revive.json.unlinked === newOne.id
-    ? 'ok'
-    : `FAIL ${JSON.stringify({ supersedes: superseder.supersedes, unlinked: revive.json.unlinked })}`,
+expect('[R7] confirm revives the old entry', revived.status === 'confirmed', revived.status)
+expect(
+  '[R8] supersede link cleared',
+  superseder.supersedes === null && revive.json.unlinked === newOne.id,
+  JSON.stringify({ supersedes: superseder.supersedes, unlinked: revive.json.unlinked }),
 )
 
 await disposer?.()
 await rm(dir, { recursive: true, force: true })
-console.log('\ndone')
+// The CI gate reads this exit code: without it every assertion above was only a
+// console message, so a regression here would publish silently.
+console.log(failures === 0 ? '\nROUTES ALL PASS' : `\n${failures} ROUTE FAILURE(S)`)
+console.log('done')
+process.exitCode = failures === 0 ? 0 : 1

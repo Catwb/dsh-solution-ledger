@@ -72,14 +72,15 @@ jobs:
           node-version: '22'
           registry-url: 'https://registry.npmjs.org'
 
-      # Trusted publishing needs a current npm CLI; do not rely on whatever the
-      # runner image happens to ship.
-      - name: Use the latest npm
+      # Pin the major version: trusted publishing needs a current npm CLI, but an
+      # unpinned @latest turns the next breaking major into a publishing outage.
+      - name: Use npm 11
         run: |
-          npm install -g npm@latest
+          npm install -g npm@11
           npm --version
 
       # No NODE_AUTH_TOKEN: with id-token: write and a configured Trusted
-      # Publisher, npm obtains its own short-lived credential.
+      # Publisher, npm obtains its own short-lived credential. The registry is
+      # named explicitly so a stray .npmrc cannot redirect the publish.
       - name: Publish
-        run: npm publish --provenance --access public
+        run: npm publish --provenance --access public --registry=https://registry.npmjs.org
