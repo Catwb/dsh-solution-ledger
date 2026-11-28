@@ -142,6 +142,22 @@ console.log('\n--- a lone fragment still matches the compound ---')
   expect('typing one fragment still finds the entry', value > 0, `score ${value}`)
 }
 
+console.log('\n--- two compounds sharing a fragment still count once ---')
+{
+  // `sandbox-local` against `sandbox-local-store`: the two fragment hits (`sandbox`,
+  // `local`) name one concept, so the field is worth 2 text points, not 4.
+  const entry = {
+    ...aclEntry,
+    title: 'sandbox-local-store needs a writable volume',
+    problem: '',
+    resolution: '',
+    rejected: '',
+    signals: [],
+  }
+  const value = score('sandbox-local', entry)
+  expect('a shared fragment is one piece of evidence', value === 4, `score ${value}, expected 4 (2 text + 2 confirmed)`)
+}
+
 console.log('\n--- chinese text keeps working without paths ---')
 {
   const entry = { ...aclEntry, title: '工作区写入被拒', problem: '工作区写入被拒，子目录缺标签' }
