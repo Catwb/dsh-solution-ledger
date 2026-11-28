@@ -118,6 +118,30 @@ console.log('\n--- a chinese predicate glued to a path survives ---')
   expect('the predicate is kept', glued.has('存在'), `tokens ${[...glued].join('|')}`)
 }
 
+console.log('\n--- a compound word counts once, not once per fragment ---')
+{
+  // `tokenize` also emits `danger`, `full` and `access` for this title, so the
+  // fragments alone used to fill the title bucket and carry a completely
+  // unrelated entry to 18 points.
+  const entry = {
+    ...aclEntry,
+    title: 'pnpm 链接在沙箱内会被拒，需一次性 danger-full-access',
+    problem: '',
+    resolution: '',
+    rejected: '',
+    signals: [],
+  }
+  const value = score('the user rejected escalating to danger-full-access', entry)
+  expect('one compound cannot saturate the title bucket', value < GATE, `score ${value}, gate ${GATE}`)
+}
+
+console.log('\n--- a lone fragment still matches the compound ---')
+{
+  const entry = { ...aclEntry, title: 'pnpm needs danger-full-access', problem: '', resolution: '', rejected: '', signals: [] }
+  const value = score('danger', entry)
+  expect('typing one fragment still finds the entry', value > 0, `score ${value}`)
+}
+
 console.log('\n--- chinese text keeps working without paths ---')
 {
   const entry = { ...aclEntry, title: '工作区写入被拒', problem: '工作区写入被拒，子目录缺标签' }
