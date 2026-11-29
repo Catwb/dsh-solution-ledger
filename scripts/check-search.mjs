@@ -158,6 +158,97 @@ console.log('\n--- two compounds sharing a fragment still count once ---')
   expect('a shared fragment is one piece of evidence', value === 4, `score ${value}, expected 4 (2 text + 2 confirmed)`)
 }
 
+console.log('\n--- a shared install path is not evidence ---')
+{
+  // Reported from a live session: a `grep` failure that merely named the install
+  // directory matched this entry at 13, over the gate, with no signal hit at all.
+  // The words `dsh`, `deepseek` and `harness` are in the path of everything here,
+  // so they have to be worth nothing.
+  const entry = {
+    ...aclEntry,
+    title: 'DSH 工作区沙箱起不来时给目录补 WRITE_OWNER',
+    problem:
+      'sandbox-local: windows-acl workspace grant failed: Win32Error: SetNamedSecurityInfoW failed (Win32 5): grantWrite(D:\\Deepseek Harness)。任何 pwsh 命令都在执行前被拒。',
+    resolution: '用 diagnose 脚本 repair',
+    rejected: '',
+    signals: ['windows-acl workspace grant failed', 'SetNamedSecurityInfoW', 'grantWrite', 'sandbox-local'],
+  }
+  const noise =
+    'Error: grep search failed (exit 2): rg: D:\\Deepseek Harness\\resources\\app.asar\\dsh: IO error for operation on '
+    + 'D:\\Deepseek Harness\\resources\\app.asar\\dsh: 系统找不到指定的路径。 (os error 3)'
+  const value = score(noise, entry)
+  expect('an install path shared by every entry is not evidence', value < GATE, `score ${value}, gate ${GATE}`)
+}
+
+console.log('\n--- a javascript stack trace is not evidence ---')
+{
+  // Reported from a live session: `TypeError: store.entries.find is not a
+  // function` scored 20 against a pnpm sandbox entry, again with zero signal
+  // hits, because `at`, `is`, `not`, `function`, `node`, `internal` and `module`
+  // each counted as one concept at 2 points.
+  const entry = {
+    ...aclEntry,
+    title: 'pnpm dev 报 require is not defined 是沙箱造成的，danger-full-access 下可正常启动',
+    problem: '同一份代码在 workspace-write 下 pnpm dev 必定报 Unable to load your Astro config + require is not defined',
+    resolution: '',
+    rejected: '',
+    signals: ['require is not defined', 'Unable to load your Astro config'],
+  }
+  const stack =
+    'TypeError: store.entries.find is not a function\n'
+    + '    at file:///D:/x/[eval1]:3:29\n'
+    + '    at ModuleJob.run (node:internal/modules/esm/module_job:439:25)\n'
+    + '    at async node:internal/modules/esm/loader:643:28'
+  const value = score(stack, entry)
+  expect('a stack trace is not evidence', value < GATE, `score ${value}, gate ${GATE}`)
+}
+
+console.log('\n--- the words a stack is made of are dropped, the code is kept ---')
+{
+  const trace = tokenize('TypeError: x is not a function\n    at ModuleJob.run (node:internal/modules/esm/module_job:439:25)')
+  expect('function words are not tokens', trace.has('is') === false && trace.has('not') === false, [...trace].join(' '))
+  expect('runtime plumbing is not a token', trace.has('node') === false, [...trace].join(' '))
+  expect('a line number is not a token', trace.has('439') === false, [...trace].join(' '))
+  expect('a whole stack-frame line is dropped', trace.has('modulejob.run') === false, [...trace].join(' '))
+  // The other half of the trade. These words were tempting to stop precisely
+  // because they fill a frame, but in prose they are the subject: this ledger
+  // holds an entry about ESM resolution that `import` has to keep finding.
+  const prose = tokenize('本地 link 插件不能 import @deepseek-ai/* ，ESM 解析失败')
+  expect('module vocabulary survives outside a frame', prose.has('import') && prose.has('esm'), [...prose].join(' '))
+  const code = tokenize('ERR_MODULE_NOT_FOUND')
+  expect('an error code survives as one token', code.has('err_module_not_found'), [...code].join(' '))
+}
+
+console.log('\n--- a verbatim failure outranks any token count ---')
+{
+  // Token overlap cannot express "identical". With only the stopword pass, this
+  // sentence scored 6 against the entry that recorded it word for word, below the
+  // gate, while an unrelated entry could reach 6 on noise.
+  const problem = 'TypeError: object is not iterable'
+  const own = score(problem, { ...aclEntry, problem, signals: [] })
+  expect('a verbatim problem clears the gate with no signal', own >= GATE, `score ${own}, gate ${GATE}`)
+  const elsewhere = score(problem, { ...aclEntry, problem: 'pnpm needs danger-full-access', signals: [] })
+  expect('the same words on another entry do not', elsewhere < GATE, `score ${elsewhere}, gate ${GATE}`)
+  const short = score('error', { ...aclEntry, problem: 'error', signals: [] })
+  expect('a generic phrase earns no verbatim bonus', short < GATE, `score ${short}, gate ${GATE}`)
+}
+
+console.log('\n--- a file URL keeps its file name ---')
+{
+  // Measured: dropping the whole URL left `Failed to load file:///D:/app/dist/
+  // index.html` with nothing but `load`, so the file was unfindable.
+  const url = tokenize('Failed to load file:///D:/app/dist/index.html')
+  expect('the file name survives a file:// URL', url.has('index.html'), [...url].join(' '))
+}
+
+console.log('\n--- an indented line is not automatically a stack frame ---')
+{
+  // Quoting an error inside a paragraph looks like a frame. A bare "indented line
+  // starting with at" rule deleted this whole line and lost `pwsh` with it.
+  const quoted = tokenize('沙箱拒绝写入\n  at 这一步之后所有 pwsh 命令都不行')
+  expect('a quoted line keeps its content', quoted.has('pwsh'), [...quoted].join(' '))
+}
+
 console.log('\n--- chinese text keeps working without paths ---')
 {
   const entry = { ...aclEntry, title: '工作区写入被拒', problem: '工作区写入被拒，子目录缺标签' }

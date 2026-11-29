@@ -224,10 +224,19 @@ function fakeHost(services) {
 
 function registryServices(dir) {
   const calls = []
+  const routes = new Map()
+  // Flipped by a test to make the Host report a refused or rolled-back install,
+  // which arrives as a resolved result rather than as a throw.
+  let application = 'applied'
   const services = {
     profileContext: { dir },
     connection: { requestRejection: () => undefined },
-    webServer: { register: () => () => {} },
+    webServer: {
+      register: ({ path, handler }) => {
+        routes.set(path, handler)
+        return () => routes.delete(path)
+      },
+    },
     pluginManager: {
       async listBundles() {
         return [
@@ -243,16 +252,58 @@ function registryServices(dir) {
       },
       async updateBundle(name, version, options) {
         calls.push({ name, version, options })
+        const failed = application === 'failed' || application === 'cancelled'
         return {
           from: '0.2.17',
           to: version,
           step: 'install',
-          result: { changed: true, application: 'applied', stage: 'install', target: name, version },
+          result: {
+            changed: application === 'applied',
+            application,
+            stage: 'install',
+            target: name,
+            version,
+            ...(failed ? { error: { code: 'install-failed' } } : {}),
+          },
+          ...(failed
+            ? { restore: { changed: true, application: 'applied', stage: 'install', version: '0.2.17' } }
+            : {}),
         }
       },
     },
   }
-  return { services, calls }
+  return { services, calls, routes, setApplication: (value) => { application = value } }
+}
+
+/**
+ * One request/response pair for a route handler.
+ *
+ * `readJsonBody` iterates the request, and `reply` writes through `writeHead` and
+ * `end`; that is the whole contract the handlers use.
+ */
+function exchange(body, method = 'POST') {
+  const payload = body === undefined ? Buffer.alloc(0) : Buffer.from(JSON.stringify(body))
+  const req = {
+    method,
+    url: '/solution-ledger/install',
+    headers: {},
+    async *[Symbol.asyncIterator]() {
+      if (payload.length > 0) yield payload
+    },
+  }
+  const res = {
+    statusCode: 0,
+    headersSent: false,
+    text: '',
+    writeHead(code) {
+      this.statusCode = code
+      this.headersSent = true
+    },
+    end(text) {
+      this.text = text
+    },
+  }
+  return { req, res, answer: () => (res.text === '' ? null : JSON.parse(res.text)) }
 }
 
 const PROFILE_A = 'C:/profile-updater-a'
@@ -308,6 +359,109 @@ const PROFILE_A = 'C:/profile-updater-a'
     assert.equal(calls[0].version, '0.3.1')
     assert.equal(calls[0].options.requestId, 'r1')
     assert.equal(summarizeOutcome(outcome).result.application, 'applied')
+  })
+}
+
+// ---- the routes themselves ----------------------------------------------
+// The two handlers live on the coordinator, not on the plugin, so an update can
+// still answer the request that triggered it. That is also why they need their
+// own tests: everything above exercises the helpers, none of it the wire.
+const PROFILE_ROUTES = 'C:/profile-updater-routes'
+{
+  const { services, calls, routes, setApplication } = registryServices(PROFILE_ROUTES)
+  const host = fakeHost(services)
+  const instance = host.instance()
+  registerUpdater(instance.ctx, { packageName: 'dsh-solution-ledger', version: '0.2.17' })
+  instance.run()
+
+  const install = routes.get('/solution-ledger/install')
+  const state = routes.get('/solution-ledger/install-state')
+
+  await check('the coordinator serves its own routes', () => {
+    assert.equal(typeof install, 'function', 'install route is missing')
+    assert.equal(typeof state, 'function', 'state route is missing')
+  })
+
+  await check('a successful install answers 200 with the target version', async () => {
+    const { req, res, answer } = exchange({ version: '0.3.1', confirmation: 'update-installed-plugin' })
+    await install(req, res)
+    assert.equal(res.statusCode, 200)
+    assert.equal(answer().ok, true)
+    assert.equal(answer().job.result.to, '0.3.1')
+  })
+
+  await check('a refused install is never reported as a success', async () => {
+    // `updateBundle` resolves with `application: 'failed'`; nothing throws. This is
+    // the case that showed "updated to vX" while the old version was still running.
+    setApplication('failed')
+    const { req, res, answer } = exchange({ version: '0.3.2', confirmation: 'update-installed-plugin' })
+    await install(req, res)
+    assert.notEqual(res.statusCode, 200, 'a failed install answered 200')
+    assert.equal(answer().ok, false)
+  })
+
+  await check('a rollback names the version that is still installed', async () => {
+    const { req, res, answer } = exchange({ version: '0.3.3', confirmation: 'update-installed-plugin' })
+    await install(req, res)
+    assert.equal(answer().ok, false)
+    assert.match(String(answer().error), /rolled back to v/)
+  })
+
+  await check('a cancellation is not reported as a success either', async () => {
+    setApplication('cancelled')
+    const { req, res, answer } = exchange({ version: '0.3.4', confirmation: 'update-installed-plugin' })
+    await install(req, res)
+    assert.notEqual(res.statusCode, 200)
+    assert.equal(answer().ok, false)
+  })
+
+  await check('two clicks in one tick start exactly one Host update', async () => {
+    // The reservation has to be taken before the capability probe awaits, or both
+    // requests pass the "already running" check and the Host sees two removes.
+    setApplication('applied')
+    calls.length = 0
+    const first = exchange({ version: '0.4.0', confirmation: 'update-installed-plugin' })
+    const second = exchange({ version: '0.4.0', confirmation: 'update-installed-plugin' })
+    await Promise.all([install(first.req, first.res), install(second.req, second.res)])
+    assert.equal(calls.length, 1, `updateBundle ran ${calls.length} times`)
+    const codes = [first.res.statusCode, second.res.statusCode].sort()
+    assert.deepEqual(codes, [200, 409], `codes ${codes.join(', ')}`)
+  })
+
+  await check('a missing confirmation is refused before anything runs', async () => {
+    calls.length = 0
+    const { req, res } = exchange({ version: '0.4.1' })
+    await install(req, res)
+    assert.equal(res.statusCode, 400)
+    assert.equal(calls.length, 0)
+  })
+
+  await check('the state route reports the finished job', async () => {
+    const { req, res, answer } = exchange(undefined, 'GET')
+    await state(req, res)
+    assert.equal(answer().ok, true)
+    assert.equal(answer().running, false)
+    assert.equal(answer().job.result.to, '0.4.0')
+  })
+}
+
+// A configuration switch has to hold at the route, not only in the page that
+// hides its button.
+const PROFILE_OFF = 'C:/profile-updater-off'
+{
+  const { services, calls, routes } = registryServices(PROFILE_OFF)
+  const host = fakeHost(services)
+  const instance = host.instance()
+  registerUpdater(instance.ctx, { packageName: 'dsh-solution-ledger', version: '0.2.17', directUpdate: false })
+  instance.run()
+  const install = routes.get('/solution-ledger/install')
+
+  await check('directUpdate:false is enforced by the route', async () => {
+    const { req, res, answer } = exchange({ version: '0.3.1', confirmation: 'update-installed-plugin' })
+    await install(req, res)
+    assert.equal(res.statusCode, 403)
+    assert.equal(answer().ok, false)
+    assert.equal(calls.length, 0, 'the package manager was asked anyway')
   })
 }
 
