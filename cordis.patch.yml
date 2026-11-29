@@ -19,9 +19,7 @@
         draftArchiveAfterDays: 30
         # Absolute path for the JSON store. Empty uses $DSH_HOME/solution-ledger.json.
         statePath: ''
-        # Offer an update check in the panel. The check only reports; it never
-        # installs, because replacing this package would unload the plugin
-        # serving the request.
+        # Offer an update check in the panel. The check only reports.
         updateCheck: true
         # How long a checked answer is reused. Keep this short: a long window
         # reproduces the "already up to date" lie the check exists to avoid.
@@ -44,3 +42,9 @@
         # Where rollback copies go. Empty uses $DSH_HOME/solution-ledger-backups.
         # Each copy is a complete installable package.
         backupPath: ''
+        # Let the panel replace the running plugin in place. The install itself is
+        # performed by a coordinator fiber parented to the profile root, so it
+        # outlives the bundle it replaces; only a registry install can do this, and
+        # a failed install restores the previous version. Set false to keep every
+        # update a manual trip to the Plugins page.
+        directUpdate: true

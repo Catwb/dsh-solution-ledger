@@ -53,6 +53,7 @@ jobs:
           node scripts/check-locale.mjs
           node scripts/check-guard.mjs
           node scripts/check-search.mjs
+          node scripts/check-updater.mjs
 
   publish:
     name: publish

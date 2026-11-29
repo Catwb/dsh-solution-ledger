@@ -104,9 +104,14 @@ Web 的 **Plugins** 页点 Add 填包名也可以。装好后侧边栏顶部多�
 
 ## 更新检查
 
-面板打开时查一次新版本，查到就提示，点**去更新**跳到 Plugins 页用原生 Update 安装——插件**不自己装**，因为 `updateBundle` 会先卸载承载这个请求的插件。
+面板打开时查一次新版本，查到就在顶部提示，然后按安装方式走两条路：
 
-检查问官方源并比对镜像。国内 pnpm 默认走 `registry.npmmirror.com`，镜像滞后时会让 DSH 自己的版本列表回答「已是最新」，而那正是最需要看到新版本的时候。跳转前还有两道闸：目标版本的 tarball 真的取得到（`Range: bytes=0-0` 探测所有源，全不可用就拒绝），以及当前版本已备份到 `$DSH_HOME/solution-ledger-backups/`——那是个完整可安装的包，回退就一条 `dsh plugin add file:<备份目录>`。
+- **registry 安装**：点**立即更新**原地替换，不重启 DSH。换包的是挂在 profile 根上的协调器（不是插件自己），所以旧版被卸载时它还在，能接住结果；装失败会自动把旧版装回去。
+- **`link:` / `file:` / Git 安装**：点**去更新**跳到 Plugins 页用原生 Update。`updateBundle` 只认 registry 和 Git 两种来源，本地链接的副本它动不了。
+
+两条路都先备份当前版本，`directUpdate: false` 可以关掉第一条、只留跳转。
+
+检查问官方源并比对镜像。国内 pnpm 默认走 `registry.npmmirror.com`，镜像滞后时会让 DSH 自己的版本列表回答「已是最新」，而那正是最需要看到新版本的时候。安装前还有一道闸：目标版本的 tarball 真的取得到（`Range: bytes=0-0` 探测所有源，全不可用就拒绝），以及当前版本已备份到 `$DSH_HOME/solution-ledger-backups/`——那是个完整可安装的包，回退就一条 `dsh plugin add file:<备份目录>`。
 
 检查结果缓存 5 分钟，「重新检查」带 `?force=1` 绕过。
 
@@ -128,8 +133,9 @@ Web 的 **Plugins** 页点 Add 填包名也可以。装好后侧边栏顶部多�
 | `updateCheckPackage` | `'dsh-solution-ledger'` | fork 改名时才动 |
 | `updateCheckRegistry` | `npmjs` | 权威源，先查 |
 | `updateCheckMirror` | `npmmirror` | 对照镜像；空字符串则跳过 |
-| `backupOnUpdate` | `true` | 跳转更新前先备份 |
+| `backupOnUpdate` | `true` | 更新前先备份 |
 | `backupPath` | `''` | 空则用 `$DSH_HOME/solution-ledger-backups` |
+| `directUpdate` | `true` | 面板是否原地替换插件；`false` 只保留跳转 Plugins 页 |
 
 ## 限制
 
@@ -137,7 +143,8 @@ Web 的 **Plugins** 页点 Add 填包名也可以。装好后侧边栏顶部多�
 - **界面不能新建条目**：新增必须走 `solution_log`
 - **单进程**：两个 DSH 进程同时写会互相覆盖
 - **`decision` 类不自动推送**：选路线不产生错误事件，只能主动查
-- **更新检查不装、只报**：装不装、装哪个版本由 Plugins 页决定
+- **原地更新只对 registry 安装有效**：`link:`、`file:`、Git 副本只能跳 Plugins 页
+- **装完要刷新页面**：新版本的 Host 代码已经在跑，但浏览器里的旧界面不会自己换掉
 - **图标残留到刷新**：关闭插件后前端代码仍在内存里，见「安装」
 
 ## 许可证
