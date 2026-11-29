@@ -233,6 +233,41 @@ console.log('\n--- a verbatim failure outranks any token count ---')
   expect('a generic phrase earns no verbatim bonus', short < GATE, `score ${short}, gate ${GATE}`)
 }
 
+console.log('\n--- the verbatim bonus has edges, and they hold ---')
+{
+  // The bonus is a +10 and a 20-character floor, both picked by judgement rather
+  // than measurement. These cases are what the judgement has to survive.
+  const verbatimScore = (query, problem) => score(query, { ...aclEntry, problem, signals: [] })
+  const pad = (n) => 'x'.repeat(n)
+  // Compared as a difference rather than an absolute: the bonus is +10 on top of
+  // whatever the entry already scores, so the edge is what has to be right.
+  const nineteen = verbatimScore(pad(19), `prefix ${pad(19)} suffix`)
+  const twenty = verbatimScore(pad(20), `prefix ${pad(20)} suffix`)
+  expect('the bonus starts at exactly 20 characters', twenty - nineteen >= 9, `${nineteen} -> ${twenty}`)
+
+  // A generic phrase that a different entry could also contain must not carry an
+  // entry over the gate on the bonus alone... unless the entry really did record
+  // it, which is the point. What must not happen is the bonus firing when the
+  // problem merely shares words.
+  const nearMiss = 'TypeError: object is not iterable'
+  expect('sharing words is not a verbatim match', verbatimScore(nearMiss, 'TypeError: object has no keys') < GATE, String(verbatimScore(nearMiss, 'TypeError: object has no keys')))
+
+  // Whitespace around the query is trimmed before comparing, or a copy-paste with
+  // a trailing newline would silently lose the strongest evidence there is.
+  const padded = `\n  ${nearMiss}  \n`
+  expect('surrounding whitespace is trimmed', verbatimScore(padded, `log:\n${nearMiss}\nend`) >= GATE, String(verbatimScore(padded, `log:\n${nearMiss}\nend`)))
+
+  // Chinese is the common case in this ledger. Character counting is the same.
+  const zh = '找不到指定的路径，错误码 os error 3'
+  expect('a chinese verbatim problem matches', verbatimScore(zh, `context: ${zh}`) >= GATE, String(verbatimScore(zh, `context: ${zh}`)))
+
+  // A multi-line query almost never matches verbatim, because the entry stores the
+  // failure on one line. That is allowed to be weaker, but it must not be worse
+  // than the token path it replaced.
+  const multi = 'Error: connection refused\n    at connect (/srv/db.js:42:13)'
+  expect('a multi-line query still scores on tokens', verbatimScore(multi, 'connect: connection refused on port 5432') > 0, String(verbatimScore(multi, 'connect: connection refused on port 5432')))
+}
+
 console.log('\n--- a file URL keeps its file name ---')
 {
   // Measured: dropping the whole URL left `Failed to load file:///D:/app/dist/

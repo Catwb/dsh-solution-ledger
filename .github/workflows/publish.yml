@@ -54,6 +54,7 @@ jobs:
           node scripts/check-guard.mjs
           node scripts/check-search.mjs
           node scripts/check-updater.mjs
+          node scripts/check-panel.mjs
 
   publish:
     name: publish
