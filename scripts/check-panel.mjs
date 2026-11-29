@@ -66,9 +66,13 @@ const build = (name) => {
 
 let describeInstall
 let describeHintKey
+let shouldShowUpdateStrip
+let canStartCheck
 try {
   describeInstall = build('describeInstall')
   describeHintKey = build('describeHintKey')
+  shouldShowUpdateStrip = build('shouldShowUpdateStrip')
+  canStartCheck = build('canStartCheck')
 } catch (error) {
   console.log(`FAIL the panel functions could not be lifted\n     ${error?.message ?? error}`)
   process.exitCode = 1
@@ -137,6 +141,88 @@ if (describeInstall !== null) {
     assert.equal(describeHintKey(null), null)
     assert.equal(describeHintKey(undefined), null)
     assert.equal(describeHintKey('registry'), null, 'a bare string is not a capability')
+  })
+}
+
+// ---- when the update strip is on screen at all ----
+if (describeInstall !== null) {
+  const state = (over) => ({ phase: 'idle', report: null, error: null, backup: null, job: null, reveal: false, ...over })
+
+  check('a background check that found nothing shows nothing', () => {
+    // The complaint this answers: a grey "up to date · v0.2.17 · checked 22:41"
+    // line was on screen on every visit to the panel.
+    assert.equal(shouldShowUpdateStrip(state({ phase: 'ready', report: { hasUpdate: false } })), false)
+  })
+
+  check('a background check that is still running shows nothing', () => {
+    assert.equal(shouldShowUpdateStrip(state({ phase: 'checking' })), false)
+  })
+
+  check('a background check that failed shows nothing', () => {
+    assert.equal(shouldShowUpdateStrip(state({ phase: 'failed', error: 'timeout' })), false)
+  })
+
+  check('a background check that found an update shows it', () => {
+    assert.equal(shouldShowUpdateStrip(state({ phase: 'ready', report: { hasUpdate: true } })), true)
+  })
+
+  check('asking from the footer reveals any answer', () => {
+    for (const phase of ['checking', 'ready', 'failed']) {
+      assert.equal(shouldShowUpdateStrip(state({ phase, report: { hasUpdate: false }, reveal: true })), true, phase)
+    }
+  })
+
+  check('an install in flight is always shown', () => {
+    // The user started it, so it must not be hidden by the silence rule.
+    for (const phase of ['installing', 'installed', 'install-failed', 'backing-up']) {
+      assert.equal(shouldShowUpdateStrip(state({ phase })), true, phase)
+    }
+  })
+
+  check('nothing is shown before the first check or when it is off', () => {
+    assert.equal(shouldShowUpdateStrip(state({ phase: 'idle' })), false)
+    assert.equal(shouldShowUpdateStrip(state({ phase: 'disabled' })), false)
+  })
+
+  check('a malformed state does not throw', () => {
+    assert.equal(shouldShowUpdateStrip(null), false)
+    assert.equal(shouldShowUpdateStrip(undefined), false)
+    assert.equal(shouldShowUpdateStrip({ phase: 'ready', report: 'nonsense' }), false)
+  })
+
+  check('a check answered "disabled" stays invisible even when asked for', () => {
+    // The Host refuses the check because configuration turned it off; there is no
+    // answer to show, and the footer says so instead.
+    assert.equal(shouldShowUpdateStrip(state({ phase: 'disabled', reveal: true })), false)
+  })
+
+  check('a finished backup keeps the strip up before the install starts', () => {
+    // `backupFirst` returns to `ready` and `directInstall` sets `installing` one
+    // tick later. If a check failed during the backup, `report` is null, so the
+    // strip would vanish in the middle of updating without this case.
+    const backup = { path: 'C:/b', restoreCommand: 'dsh plugin add file:C:/b' }
+    assert.equal(shouldShowUpdateStrip(state({ phase: 'ready', report: null, backup })), true)
+    assert.equal(shouldShowUpdateStrip(state({ phase: 'ready', report: { hasUpdate: false } })), false)
+  })
+}
+
+// ---- which phases may start a new check ----
+if (canStartCheck !== null) {
+  check('a check may not start while another one runs', () => {
+    assert.equal(canStartCheck('checking'), false)
+  })
+
+  check('a check may not start while an install owns the phase', () => {
+    // Firing one mid-backup turned a running install back into "update available";
+    // its button then hit a Host answering 409 and the page reported a failure.
+    assert.equal(canStartCheck('backing-up'), false)
+    assert.equal(canStartCheck('installing'), false)
+  })
+
+  check('every other phase may start a check', () => {
+    for (const phase of ['idle', 'ready', 'failed', 'disabled', 'installed', 'install-failed']) {
+      assert.equal(canStartCheck(phase), true, phase)
+    }
   })
 }
 

@@ -1,10 +1,10 @@
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
 import { apply } from './lib/index.js'
+import { makeTempDir } from './scripts/temp.mjs'
 
-const dir = await mkdtemp(join(tmpdir(), 'sl-'))
+const dir = await makeTempDir('sl-')
 const statePath = join(dir, 'ledger.json')
 
 const defs = new Map()

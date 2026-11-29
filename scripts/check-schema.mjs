@@ -15,10 +15,10 @@
  *
  * Run with `node scripts/check-schema.mjs ./lib/index.js`.
  */
-import { mkdtemp, rm } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import { rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { makeTempDir } from './temp.mjs'
 
 const entry = process.argv[2]
 if (entry === undefined) {
@@ -27,7 +27,7 @@ if (entry === undefined) {
 }
 
 const mod = await import(pathToFileURL(entry).href)
-const dir = await mkdtemp(join(tmpdir(), 'schema-scan-'))
+const dir = await makeTempDir('schema-scan-')
 const defs = new Map()
 const ctx = {
   tools: { register: (definition) => { defs.set(definition.name, definition); return () => {} } },
